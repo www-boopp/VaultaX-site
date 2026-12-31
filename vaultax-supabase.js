@@ -53,7 +53,7 @@
      public storage); then change these two defaults (or the app_config
      referral_links row, which the app can read) in one place. */
   if (!window.PLYN_CONFIG.referralLandingUrl) {
-    window.PLYN_CONFIG.referralLandingUrl = "https://ouddkbaarrcxqvuvjptf.supabase.co/functions/v1/site/referral.html";
+    window.PLYN_CONFIG.referralLandingUrl = "https://www-boopp.github.io/VaultaX-site/app.html";
   }
   if (!window.PLYN_CONFIG.appDownloadUrl) {
     window.PLYN_CONFIG.appDownloadUrl = "https://ouddkbaarrcxqvuvjptf.supabase.co/storage/v1/object/public/releases/VaultaX.apk";
@@ -521,15 +521,29 @@
       return rows.reduce(function (sum, r) { return sum + num(r.amount); }, 0);
     } catch (_) { return 0; }
   }
-  async function teamCount(userId) {
+  /* Invitees come from profiles.invited_by via get_my_team (visible from
+     signup, names included); reward totals ride along from referrals. */
+  async function fetchTeamMembers() {
     try {
-      var r = await sb.from("referrals").select("member_id", { count: "exact", head: false })
-        .eq("referrer_id", userId).eq("level", 1).limit(1000);
-      if (r.error) return 0;
-      var seen = {};
-      (r.data || []).forEach(function (x) { seen[x.member_id] = true; });
-      return Object.keys(seen).length;
-    } catch (_) { return 0; }
+      var r = await sb.rpc("get_my_team");
+      if (r.error || !Array.isArray(r.data)) return [];
+      return r.data.map(function (m) {
+        return {
+          id: m.member_id || "", memberId: m.member_id || "",
+          username: m.username || "", displayName: m.display_name || "",
+          name: m.display_name || m.username || "", uid: m.uid || "",
+          level: num(m.level) || 1,
+          rewardAmount: num(m.reward_total), rewardTotal: num(m.reward_total),
+          depositAmount: num(m.deposit_total), depositTotal: num(m.deposit_total),
+          asset: "USDT",
+          joinedAt: ts(m.joined_at), createdAt: ts(m.joined_at)
+        };
+      });
+    } catch (_) { return []; }
+  }
+  async function teamCount(userId) {
+    var members = await fetchTeamMembers();
+    return members.filter(function (m) { return m.level === 1; }).length;
   }
 
   /* ------------------------------------------------------------------ auth */
@@ -543,18 +557,26 @@
     try { return JSON.parse(sessionStorage.getItem("vaultax_pending_signup") || "null"); }
     catch (_) { return null; }
   }
-  async function profileAfterAuth() {
-    var p = await fetchMyProfile();
-    /* Referral auto-attach (Google/OAuth has no signup metadata):
-       if this account has no inviter yet and an invite code was
-       captured from the invite link, claim it server-side once. */
+  /* Referral auto-attach (Google/OAuth has no signup metadata):
+     if this account has no inviter yet and an invite code was captured
+     from the invite link (plynRef), claim it server-side once and clear
+     the stored code on success. Runs on direct login AND on session
+     restore / OAuth return (syncSession boot path). */
+  async function claimPendingReferral(p) {
     try {
       var savedRef = trim(localStorage.getItem("plynRef"));
-      if (savedRef && !p.invited_by) {
+      if (savedRef && p && !p.invited_by) {
         var claimed = await sb.rpc("claim_referral", { p_code: savedRef });
-        if (!claimed.error && claimed.data === true) p = await fetchMyProfile();
+        if (!claimed.error && claimed.data === true) {
+          try { localStorage.removeItem("plynRef"); } catch (_) {}
+          return await fetchMyProfile();
+        }
       }
     } catch (_) {}
+    return p;
+  }
+  async function profileAfterAuth() {
+    var p = await claimPendingReferral(await fetchMyProfile());
     await assertNotBanned(p);
     saveIdentityFromProfile(p);
     startRealtime(p.id);
@@ -822,7 +844,8 @@
             : fetchHistory(user.id, 100),
       fetchInbox(user.id),
       dailyProfit(user.id),
-      teamCount(user.id)
+      teamCount(user.id),
+      fetchTeamMembers()
     ]);
     var history = parts[0];
     var profile = oldProfile(p, {
@@ -840,7 +863,7 @@
         link: referralLink(p.referral_code), referralLink: referralLink(p.referral_code),
         teamCount: parts[3], teamEarnings: num(p.team_earnings),
         username: p.username || "", inviter: null,
-        totals: { members: parts[3], earnings: num(p.team_earnings) }, members: []
+        totals: { members: parts[3], earnings: num(p.team_earnings) }, members: parts[4] || []
       },
       verification: {
         status: verificationStatusOf(p), note: p.kyc_reject_reason || p.kyc_note || "",
@@ -892,26 +915,16 @@
     return { ok: true, codes: rows.map(mapTradeCode) };
   };
   actions.getTeam = async function () {
-    var user = await requireUser();
+    await requireUser();
     var p = await fetchMyProfile();
-    var rows = unwrap(await sb.from("referrals").select("*").eq("referrer_id", user.id)
-      .order("created_at", { ascending: false }).limit(200)) || [];
-    var membersSeen = {};
-    rows.forEach(function (r) { if (r.level === 1) membersSeen[r.member_id] = true; });
+    var members = await fetchTeamMembers();
+    var l1 = members.filter(function (m) { return m.level === 1; }).length;
     return {
       ok: true, username: p.username || "",
       referralCode: p.referral_code || "", referralLink: referralLink(p.referral_code),
       inviter: "",
-      totals: { members: Object.keys(membersSeen).length, earnings: num(p.team_earnings) },
-      /* Member usernames are not readable under RLS (own-profile only);
-         reward rows are real, identities stay masked until a team RPC lands. */
-      members: rows.map(function (r) {
-        return {
-          username: "", level: num(r.level), rewardAmount: num(r.reward_amount),
-          depositAmount: num(r.deposit_amount), asset: r.asset || "USDT",
-          createdAt: ts(r.created_at)
-        };
-      })
+      totals: { members: l1, earnings: num(p.team_earnings) },
+      members: members
     };
   };
   actions.resolveRef = async function (body) {
@@ -1562,7 +1575,7 @@
           return false;
         }
       } catch (_) {}
-      var p = await fetchMyProfile();
+      var p = await claimPendingReferral(await fetchMyProfile());
       if (p.banned === true || (p.status && p.status !== "active")) {
         try { await sb.auth.signOut(); } catch (_) {}
         sessionCache = null;
