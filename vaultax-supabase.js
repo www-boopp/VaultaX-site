@@ -947,20 +947,18 @@
 
   actions.createDeposit = async function (body) {
     await requireUser();
-    var txid = trim(body.txid);
-    if (!txid) {
-      /* The shipped deposit screen's confirm button only registers that the
-         user viewed the address (amount=1, no TXID). Creating a pending
-         deposit from that would fake a money request — do nothing. Real
-         deposits are credited by admin approval of a request_deposit row. */
-      return { ok: true, registered: false, status: "address_viewed" };
-    }
+    /* Old Sheets flow, preserved exactly: every press of "تم الإيداع"
+       registers a pending deposit request (the screen sends amount=1 as a
+       placeholder and no TXID; the admin edits the amount on approval).
+       Silent for the user; the server alerts only the Admin app. No balance
+       changes until admin approval. */
     var row = unwrap(await sb.rpc("request_deposit", {
-      p_amount: num(body.amount),
+      p_amount: num(body.amount) > 0 ? num(body.amount) : 1,
       p_asset: trim(body.asset) || "USDT",
       p_network: trim(body.network) || null,
-      p_txid: txid,
-      p_client_reference: clientRef("PLYN-DEP-", body.clientReference)
+      p_txid: trim(body.txid) || null,
+      p_client_reference: clientRef("PLYN-DEP-", body.clientReference),
+      p_deposit_address: trim(body.depositAddress || body.address) || null
     }), "تعذّر تسجيل طلب الإيداع.");
     return { ok: true, registered: true, status: row.status || "pending",
              clientReference: row.client_reference || "", deposit: mapDeposit(row) };
