@@ -22,7 +22,7 @@ window.VAULTAX_CONFIG = {
 // When a public host is ready (GitHub Pages/Supabase public storage),
 // change these two values (or app_config referral_links) only.
   appDownloadUrl: 'https://ouddkbaarrcxqvuvjptf.supabase.co/storage/v1/object/public/releases/VaultaX.apk', // overridable via app_config version_floor.apk_url
-  referralLandingUrl: window.location.origin + window.location.pathname.replace(/app\.html$/, ''),
+  referralLandingUrl: window.location.origin + window.location.pathname.replace(/index\.html$/, 'app.html'),
   termsVersion: '1',
   termsUrl: 'terms.html',
   privacyUrl: 'privacy.html'
