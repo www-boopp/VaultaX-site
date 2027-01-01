@@ -134,8 +134,11 @@
       return fail("self_transfer", "لا يمكنك التحويل إلى حسابك نفسه.");
     if (low.indexOf("recipient account is not active") >= 0)
       return fail("recipient_inactive", "حساب المستلم غير نشط حالياً.");
-    if (low.indexOf("minimum withdrawal") >= 0)
-      return fail("minimum_withdrawal", "الحد الأدنى للسحب هو 10 USDT.");
+    if (low.indexOf("minimum withdrawal") >= 0) {
+      var mm = low.match(/minimum withdrawal is ([0-9.]+)/);
+      return fail("minimum_withdrawal",
+        "الحد الأدنى للسحب هو " + (mm ? mm[1] : "10") + " USDT.");
+    }
     if (low.indexOf("wallet address is required") >= 0)
       return fail("wallet_required", "أدخل عنوان المحفظة.");
     if (low.indexOf("txid is required") >= 0)
