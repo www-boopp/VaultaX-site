@@ -328,7 +328,7 @@
     return Number.isFinite(last) ? last : 0;
   }
   async function appConfigAction() {
-    var cfg = await fetchAppConfig(false);
+    var cfg = await fetchAppConfig(true);
     var flags = cfg.feature_flags || {};
     var floor = cfg.version_floor || {};
     var plansCfg = cfg.auto_invest_plans || {};
@@ -343,14 +343,35 @@
     });
     var support = cfg.support_channels || {};
     var supportChannels = [];
-    if (trim(support.email)) supportChannels.push(
-      { id: "email", type: "email", label: "Email", value: trim(support.email), display: trim(support.email) });
-    if (trim(support.whatsapp)) supportChannels.push(
-      { id: "whatsapp", type: "whatsapp", label: "WhatsApp",
-        value: trim(support.whatsapp).replace(/\D/g, ""), display: trim(support.whatsapp) });
-    if (trim(support.telegram)) supportChannels.push(
-      { id: "telegram", type: "telegram", label: "Telegram",
-        value: trim(support.telegram).replace(/^@/, ""), display: trim(support.telegram) });
+    if (Array.isArray(support.channels)) {
+      /* Admin-managed list: paused (enabled:false) channels are hidden,
+         custom channels become https links. Empty = no support channels. */
+      support.channels.forEach(function (c, i) {
+        if (!c || c.enabled === false) return;
+        var type = trim(c.type).toLowerCase();
+        if (type === "custom") type = "link";
+        if (["email", "whatsapp", "telegram", "link"].indexOf(type) < 0) return;
+        var value = trim(c.value);
+        if (!value) return;
+        if (type === "whatsapp") value = value.replace(/\D/g, "");
+        if (type === "telegram") value = value.replace(/^@/, "");
+        supportChannels.push({
+          id: trim(c.id) || (type + "-" + i), type: type,
+          label: trim(c.label) || type, value: value,
+          display: trim(c.display) || value
+        });
+      });
+    } else {
+      if (trim(support.email)) supportChannels.push(
+        { id: "email", type: "email", label: "Email", value: trim(support.email), display: trim(support.email) });
+      if (trim(support.whatsapp)) supportChannels.push(
+        { id: "whatsapp", type: "whatsapp", label: "WhatsApp",
+          value: trim(support.whatsapp).replace(/\D/g, ""),
+          display: trim(support.whatsapp_display) || trim(support.whatsapp) });
+      if (trim(support.telegram)) supportChannels.push(
+        { id: "telegram", type: "telegram", label: "Telegram",
+          value: trim(support.telegram).replace(/^@/, ""), display: trim(support.telegram) });
+    }
 
     var entries = depositCatalogEntries(cfg);
     var depositAddresses = {};
