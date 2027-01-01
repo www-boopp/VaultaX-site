@@ -1381,24 +1381,19 @@
     if (!Array.isArray(topics)) topics = [];
     var platform = trim(body.platform).toLowerCase();
     if (["android", "ios", "web"].indexOf(platform) < 0) platform = "android";
-    var row = {
-      user_id: user.id, token: token, platform: platform,
-      app_version: trim(body.appVersion) || null,
-      device_id: trim(body.deviceId) || null,
-      lang: trim(body.lang) || "ar", topics: topics,
-      is_active: true, last_seen_at: new Date().toISOString()
-    };
-    /* token is unique; a token moving between accounts must rebind. */
-    var result = await sb.from("push_tokens").upsert(row, { onConflict: "token" });
-    if (result.error) {
-      /* (user_id, device_id) unique index can collide on device reuse. */
-      var retry = await sb.from("push_tokens")
-        .update({ token: token, platform: platform, app_version: row.app_version,
-                  lang: row.lang, topics: topics, is_active: true,
-                  last_seen_at: row.last_seen_at })
-        .eq("user_id", user.id).eq("device_id", row.device_id).select("id");
-      if (retry.error || !retry.data || !retry.data.length) throw mapError(result.error);
-    }
+    /* Security-definer RPC: rebinds this device token to the currently
+       signed-in account (email vs Google on the same phone). Direct
+       own-row upsert cannot move a token owned by another account. */
+    var result = await sb.rpc("register_push_token", {
+      p_token: token,
+      p_app: trim(body.app) === "admin" ? "admin" : "main",
+      p_platform: platform,
+      p_app_version: trim(body.appVersion) || null,
+      p_device_id: trim(body.deviceId) || null,
+      p_lang: trim(body.lang) || "ar",
+      p_topics: topics.length ? topics : null
+    });
+    if (result.error) throw mapError(result.error);
     return { ok: true, registered: true };
   };
   actions.listInbox = async function () {
@@ -1637,14 +1632,34 @@
     setTimeout(tick, 300);
   }
 
+  function pushNativeSession(session) {
+    try {
+      if (window.AndroidBridge && AndroidBridge.setSupabaseSession) {
+        AndroidBridge.setSupabaseSession(
+          session && session.access_token ? session.access_token : "");
+      }
+    } catch (_) {}
+  }
+  function reregisterStoredPushToken() {
+    try {
+      var saved = JSON.parse(localStorage.getItem("vaultax_push_token") || "null");
+      if (saved && saved.token) {
+        dispatch("registerPushToken", saved).catch(function () {});
+      }
+    } catch (_) {}
+  }
   sb.auth.onAuthStateChange(function (event, session) {
     sessionCache = { user: session ? session.user : null, at: Date.now() };
-    if (event === "SIGNED_IN" || event === "INITIAL_SESSION") {
+    if (event === "SIGNED_IN" || event === "INITIAL_SESSION" ||
+        event === "TOKEN_REFRESHED" || event === "USER_UPDATED") {
+      pushNativeSession(session);
       if (session && session.user) {
         startRealtime(session.user.id);
-        syncSessionSoon();
+        reregisterStoredPushToken();
+        if (event !== "TOKEN_REFRESHED") syncSessionSoon();
       }
     } else if (event === "SIGNED_OUT") {
+      pushNativeSession(null);
       stopRealtime();
       lastInboxSeenAt = null;
     }
@@ -1685,7 +1700,7 @@
      this early definition covers tokens delivered before it loads, and
      __vaultaxRegisterPushToken stays available as a stable alias. */
   window.__vaultaxRegisterPushToken = function (token, topics) {
-    return dispatch("registerPushToken", {
+    var payload = {
       token: token, topics: topics || "",
       deviceId: (function () {
         try { return localStorage.getItem("plyn_device_id") || ""; } catch (_) { return ""; }
@@ -1694,7 +1709,10 @@
       lang: (function () {
         try { return (document.documentElement.lang || "ar").slice(0, 2); } catch (_) { return "ar"; }
       })()
-    }).catch(function () { return { ok: true, registered: false }; });
+    };
+    try { localStorage.setItem("vaultax_push_token", JSON.stringify(payload)); } catch (_) {}
+    return dispatch("registerPushToken", payload)
+      .catch(function () { return { ok: true, registered: false }; });
   };
   if (typeof window.__plynPushToken !== "function") {
     window.__plynPushToken = window.__vaultaxRegisterPushToken;
