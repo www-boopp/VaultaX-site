@@ -395,7 +395,8 @@
         withdraw: flags.withdrawals !== false,
         deposit: flags.deposits !== false,
         swap: flags.swaps !== false,
-        markets: true
+        markets: true,
+        depositConfirm: (cfg.deposit_confirm_button || {}).visible === true
       },
       opsConfig: {
         minWithdrawal: num((cfg.withdrawal || {}).min_amount || cfg.withdrawal_min_usdt) || 10,
