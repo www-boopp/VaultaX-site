@@ -606,39 +606,39 @@
 
   var actions = {};
 
-  /* Signup step 1: create the auth user (password required by Supabase) and
-     email the 6-digit confirmation code. The welcome form collects the
-     password on the same screen; read it from the DOM like the old layer
-     already did for username/invite. */
+  /* Signup step 1 (OTP-first, ordered by احمد): the email code is sent
+     before any password exists. Username may be Arabic or any language.
+     The password is set in completeRegistration after code verification. */
   actions.sendRegisterCode = async function (body) {
     var email = trim(body.email).toLowerCase();
     var username = trim(body.username) || domValue("welcomeUsername");
     var ref = trim(body.ref) || domValue("welcomeInviteCode") || (function(){try{return trim(localStorage.getItem("plynRef"))}catch(_){return ""}})();
-    var password = "";
-    var confirm = "";
-    try {
-      var pwEl = document.getElementById("welcomeSignupPassword");
-      var cfEl = document.getElementById("welcomeSignupConfirm");
-      password = pwEl ? pwEl.value : "";
-      confirm = cfEl ? cfEl.value : "";
-    } catch (_) {}
     if (!username) throw fail("USERNAME_REQUIRED", "أدخل اسم المستخدم أولاً ثم اطلب الرمز.");
-    if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username))
+    if (!/^[\p{L}\p{N}_.-]{3,24}$/u.test(username))
       throw fail("username_invalid",
-        "اسم المستخدم يجب أن يكون بأحرف إنجليزية وأرقام (3 إلى 32 حرفاً)، ويمكن استخدام النقطة والشرطة والشرطة السفلية.");
-    if (!password || password.length < 8 || !/[A-Za-z\u0600-\u06FF]/.test(password) || !/[0-9]/.test(password))
-      throw fail("weak_password", "أدخل كلمة المرور أولاً (8 أحرف على الأقل مع حرف ورقم) ثم اطلب رمز التحقق.");
-    if (confirm && confirm !== password)
-      throw fail("password_mismatch", "تأكيد كلمة المرور لا يطابق كلمة المرور.");
+        "اسم المستخدم يجب أن يتكون من 3 إلى 24 حرفاً أو رقماً، ويمكن استخدام النقطة والشرطة والشرطة السفلية.");
     var termsEl = null;
     try { termsEl = document.getElementById("welcomeTermsAccepted"); } catch (_) {}
     var lang = "ar";
     try { lang = (document.documentElement.lang || "ar").slice(0, 2); } catch (_) {}
 
-    var result = await sb.auth.signUp({
+    /* Keep the honest messages: confirmed email / taken username. */
+    try {
+      var reg = await sb.rpc("email_is_registered", { p_email: email });
+      if (!reg.error && reg.data === true)
+        throw fail("email_taken", "هذا البريد مسجّل مسبقاً، سجّل الدخول أو استعد كلمة المرور.");
+      var taken = await sb.rpc("username_is_taken", { p_username: username, p_email: email });
+      if (!taken.error && taken.data === true)
+        throw fail("username_taken", "اسم المستخدم مستخدم مسبقاً، اختر اسماً آخر.");
+    } catch (e) {
+      if (e && (e.code === "email_taken" || e.code === "username_taken")) throw e;
+      /* Helper unavailable: continue; server constraints still protect. */
+    }
+
+    var result = await sb.auth.signInWithOtp({
       email: email,
-      password: password,
       options: {
+        shouldCreateUser: true,
         data: {
           username: username,
           display_name: username,
@@ -648,25 +648,19 @@
         }
       }
     });
-    if (result.error) {
-      var low = str(result.error.message).toLowerCase();
-      if (low.indexOf("already registered") >= 0 || low.indexOf("already been registered") >= 0) {
-        /* Unconfirmed account from an earlier attempt: resend the code. */
-        var resent = await sb.auth.resend({ type: "signup", email: email });
-        if (resent.error) throw mapError(result.error);
-        pendingSignupStore({ email: email, username: username, ref: ref });
-        return { ok: true, accepted: true, cooldownSeconds: 60 };
-      }
-      throw mapError(result.error, "تعذّر إرسال رمز التحقق.");
-    }
-    var user = result.data && result.data.user;
-    if (user && Array.isArray(user.identities) && user.identities.length === 0) {
-      /* Supabase anti-enumeration response: email already confirmed. */
-      throw fail("email_taken", "هذا البريد مسجّل مسبقاً، سجّل الدخول أو استعد كلمة المرور.");
-    }
+    if (result.error) throw mapError(result.error, "تعذّر إرسال رمز التحقق.");
     pendingSignupStore({ email: email, username: username, ref: ref });
     return { ok: true, accepted: true, cooldownSeconds: 60 };
   };
+
+  /* Verify the signup code. New codes are email OTP; "signup" is a
+     fallback for accounts started under the old password-first flow. */
+  async function verifySignupOtp(email, code) {
+    var result = await sb.auth.verifyOtp({ email: email, token: code, type: "email" });
+    if (!result.error) return result;
+    var legacy = await sb.auth.verifyOtp({ email: email, token: code, type: "signup" });
+    return legacy.error ? result : legacy;
+  }
 
   actions.verifyRegisterCode = async function (body) {
     var email = trim(body.email).toLowerCase();
@@ -675,7 +669,7 @@
     if (existing && trim(existing.email).toLowerCase() === email) {
       return { ok: true, verificationToken: code, expiresInSeconds: 600 };
     }
-    var result = await sb.auth.verifyOtp({ email: email, token: code, type: "signup" });
+    var result = await verifySignupOtp(email, code);
     if (result.error) throw mapError(result.error, "رمز التحقق غير صحيح أو منتهي الصلاحية.");
     sessionCache = null;
     return { ok: true, verificationToken: code, expiresInSeconds: 600 };
@@ -684,20 +678,35 @@
   actions.completeRegistration = async function (body) {
     var email = trim(body.email).toLowerCase();
     var code = trim(body.code);
+    var password = str(body.password);
+    if (!password || password.length < 8 || !/[\p{L}]/u.test(password) || !/[0-9]/.test(password))
+      throw fail("weak_password", "كلمة المرور يجب أن تكون 8 أحرف على الأقل مع حرف ورقم.");
+    var passwordAlreadySet = false;
     var user = await currentUser();
     if (!user || trim(user.email).toLowerCase() !== email) {
       if (code) {
-        var v = await sb.auth.verifyOtp({ email: email, token: code, type: "signup" });
+        var v = await verifySignupOtp(email, code);
         if (v.error) {
           /* Already confirmed earlier: fall back to password sign-in. */
-          var s = await sb.auth.signInWithPassword({ email: email, password: str(body.password) });
+          var s = await sb.auth.signInWithPassword({ email: email, password: password });
           if (s.error) throw mapError(v.error, "رمز التحقق غير صحيح أو منتهي الصلاحية.");
+          passwordAlreadySet = true;
         }
         sessionCache = null;
       } else {
-        var s2 = await sb.auth.signInWithPassword({ email: email, password: str(body.password) });
+        var s2 = await sb.auth.signInWithPassword({ email: email, password: password });
         if (s2.error) throw mapError(s2.error, "تعذّر إكمال إنشاء الحساب.");
+        passwordAlreadySet = true;
         sessionCache = null;
+      }
+    }
+    /* OTP-first: set the chosen password now that the email is verified. */
+    if (!passwordAlreadySet) {
+      var upd = await sb.auth.updateUser({ password: password });
+      if (upd.error) {
+        var low = str(upd.error.message).toLowerCase();
+        if (low.indexOf("different from the old") < 0 && low.indexOf("same as") < 0)
+          throw mapError(upd.error, "تعذّر تعيين كلمة المرور.");
       }
     }
     var p = await profileAfterAuth();
