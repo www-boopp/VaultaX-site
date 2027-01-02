@@ -139,6 +139,10 @@
       return fail("minimum_withdrawal",
         "الحد الأدنى للسحب هو " + (mm ? mm[1] : "10") + " USDT.");
     }
+    if (low.indexOf("withdrawal is not pending") >= 0)
+      return fail("withdrawal_not_pending", "لا يمكن إلغاء هذا الطلب لأنه لم يعد قيد المراجعة.");
+    if (low.indexOf("withdrawal not found") >= 0)
+      return fail("withdrawal_not_found", "لم يتم العثور على طلب السحب.");
     if (low.indexOf("wallet address is required") >= 0)
       return fail("wallet_required", "أدخل عنوان المحفظة.");
     if (low.indexOf("txid is required") >= 0)
@@ -833,11 +837,47 @@
   actions.setTwoFactor = notAvailable("التحقق بخطوتين غير متاح حالياً.");
   actions.redeemLoginCode = notAvailable("رمز تسجيل الدخول غير متاح حالياً، سجّل الدخول ببريدك وكلمة المرور.");
   actions.createLoginCode = notAvailable("رمز تسجيل الدخول غير متاح حالياً.");
-  actions.requestFundPasswordReset = notAvailable(
-    "استعادة كلمة سر الأموال بالرمز غير متاحة حالياً، تواصل مع الدعم لإعادة تعيينها.");
-  actions.resetFundPassword = actions.requestFundPasswordReset;
-  actions.deleteAccount = notAvailable(
-    "حذف الحساب غير متاح من التطبيق حالياً، تواصل مع الدعم لإغلاق حسابك.");
+  /* account-actions Edge Function (0033): fund-password reset by emailed
+     code + delete account. Server verifies everything; Arabic error
+     messages from the function are shown as-is. */
+  async function accountAction(payload) {
+    await requireUser();
+    var r = await sb.functions.invoke("account-actions", { body: payload });
+    if (r.error) {
+      var msg = "";
+      try {
+        var ctx = r.error.context;
+        if (ctx && typeof ctx.json === "function") {
+          var j = await ctx.json();
+          msg = (j && j.error) || "";
+        }
+      } catch (_) {}
+      throw fail("ACCOUNT_ACTION_FAILED",
+        msg || "تعذّر إتمام الطلب، حاول مرة أخرى.");
+    }
+    return r.data || { ok: true };
+  }
+  actions.requestFundPasswordReset = async function () {
+    var out = await accountAction({ action: "request_fund_reset" });
+    return { ok: true, sent: out.sent === true };
+  };
+  actions.resetFundPassword = async function (body) {
+    await accountAction({
+      action: "reset_fund_password",
+      code: trim(body.code),
+      new_fund_password: str(body.newFundPassword || body.new_fund_password)
+    });
+    return { ok: true, fundPasswordEnabled: true };
+  };
+  actions.deleteAccount = async function (body) {
+    var out = await accountAction({
+      action: "delete_account",
+      password: str(body.password)
+    });
+    try { await sb.auth.signOut(); } catch (_) {}
+    sessionCache = null;
+    return { ok: true, deleted: out.deleted === true };
+  };
   actions.activateAutoInvestPlan = async function (body) {
     await requireUser();
     var row = unwrap(await sb.rpc("join_auto_invest_plan", {
@@ -847,8 +887,19 @@
     }), "تعذّر تفعيل الخطة.");
     return { ok: true, message: "تم تفعيل الخطة بنجاح.", plan: row };
   };
-  actions.cancelWithdrawal = notAvailable(
-    "إلغاء طلب السحب غير متاح حالياً، تواصل مع الدعم.");
+  actions.cancelWithdrawal = async function (body) {
+    await requireUser();
+    var ref = trim(body.clientReference);
+    var row = unwrap(await sb.rpc("cancel_withdrawal", {
+      p_client_reference: ref || null,
+      p_withdrawal_id: isUuid(ref) ? ref : null
+    }), "تعذّر إلغاء طلب السحب.");
+    return {
+      ok: true, status: row.status || "cancelled",
+      alreadyCancelled: row.already_cancelled === true,
+      clientReference: row.client_reference || ref
+    };
+  };
 
   /* ------------------------------------------------------- account / money */
   actions.getProfile = async function () {
