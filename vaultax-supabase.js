@@ -424,7 +424,7 @@
   function mapDeposit(d) {
     return {
       id: d.id, clientReference: d.client_reference || "", reference: d.client_reference || "",
-      transactionNumber: d.transaction_number != null ? String(d.transaction_number) : "",
+      transactionNumber: d.operation_number ? String(d.operation_number) : "",
       txid: d.txid || "", amount: num(d.amount), asset: d.asset || "USDT",
       network: d.network || "", networkLabel: d.network_label || d.network || "",
       depositAddress: d.deposit_address || "", address: d.deposit_address || "",
@@ -435,7 +435,7 @@
   function mapWithdrawal(w) {
     return {
       id: w.id, clientReference: w.client_reference || "", reference: w.client_reference || "",
-      transactionNumber: w.transaction_number != null ? String(w.transaction_number) : "",
+      transactionNumber: w.operation_number ? String(w.operation_number) : "",
       amount: num(w.amount), asset: w.asset || "USDT", network: w.network || "",
       networkLabel: w.network || "", walletAddress: w.wallet_address || "",
       wallet: w.wallet_address || "", address: w.wallet_address || "",
@@ -449,6 +449,7 @@
     var incoming = t.to_user_id === myId;
     return {
       id: t.id, clientReference: t.client_reference || "", reference: t.client_reference || "",
+      transactionNumber: t.operation_number ? String(t.operation_number) : "",
       direction: incoming ? "in" : "out",
       fromUsername: incoming ? (t.from_uid || "") : "",
       toUsername: incoming ? "" : (t.to_uid || ""),
@@ -461,6 +462,7 @@
   function mapSwap(s) {
     return {
       id: s.id, clientReference: s.client_reference || "", reference: s.client_reference || "",
+      transactionNumber: s.operation_number ? String(s.operation_number) : "",
       fromAsset: s.from_asset, toAsset: s.to_asset,
       fromAmount: num(s.from_amount), toAmount: num(s.to_amount), rate: num(s.rate),
       status: s.status || "completed", statusCode: s.status || "completed",
@@ -470,6 +472,7 @@
   function mapTradeCode(c) {
     return {
       id: c.id, clientReference: c.client_reference || "", code: c.code || "",
+      transactionNumber: c.operation_number ? String(c.operation_number) : "",
       rewardAmount: num(c.reward_amount), status: c.status || "pending",
       statusCode: c.status || "pending", tier: c.tier || "", category: c.category || "",
       balanceSnapshot: num(c.balance_snapshot), minimumBalanceRequired: num(c.min_balance),
@@ -482,6 +485,7 @@
   function mapPlan(p) {
     return {
       id: p.id, planId: p.id, clientReference: p.client_reference || "",
+      transactionNumber: p.operation_number ? String(p.operation_number) : "",
       planCode: p.plan_code, coin: "XAUUSD", name: "",
       amount: num(p.amount), asset: p.asset || "USDT",
       durationDays: num(p.duration_days), days: num(p.duration_days),
@@ -495,6 +499,7 @@
   function mapPayout(p) {
     return {
       id: p.id, planId: p.plan_id, dayNumber: num(p.day_number),
+      transactionNumber: p.operation_number ? String(p.operation_number) : "",
       amount: num(p.amount), rate: num(p.rate), principal: num(p.principal),
       asset: p.asset || "USDT", status: p.status || "", statusCode: p.status || "",
       scheduledAt: ts(p.scheduled_at), paidAt: ts(p.paid_at), createdAt: ts(p.created_at)
