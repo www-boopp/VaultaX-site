@@ -1137,11 +1137,28 @@
       rate = prices[0] / prices[1];
     }
     var ref = clientRef("PLYN-SWP-", body.clientReference);
-    var row = unwrap(await sb.rpc("swap_assets", {
-      p_from_asset: from, p_to_asset: to,
-      p_from_amount: num(body.amount), p_rate: rate,
-      p_client_reference: ref
-    }), "تعذّر إتمام التبديل.");
+    /* 0036: rate is fetched and executed server-side (swap-assets Edge
+       Function); the client rate is only a stale-quote check there. */
+    var inv = await sb.functions.invoke("swap-assets", {
+      body: {
+        fromAsset: from, toAsset: to,
+        amount: num(body.amount), rate: rate,
+        fundPassword: body.fundPassword || "",
+        clientReference: ref
+      }
+    });
+    if (inv.error) {
+      var smsg = "";
+      try {
+        var sctx = inv.error.context;
+        if (sctx && typeof sctx.json === "function") {
+          var sj = await sctx.json();
+          smsg = (sj && sj.error) || "";
+        }
+      } catch (_) {}
+      throw fail("SWAP_FAILED", smsg || "تعذّر إتمام التبديل.");
+    }
+    var row = (inv.data && inv.data.swap) || {};
     return {
       ok: true, status: row.status || "completed", duplicate: false,
       clientReference: row.client_reference || ref, reference: row.client_reference || ref,
